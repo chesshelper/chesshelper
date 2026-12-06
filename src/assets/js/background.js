@@ -35,7 +35,7 @@ const initialState = {
   add_fullscreen: true,
   reload_disconnect_1: true,
   reload_disconnect_2: false,
-  theme: "night_owl",
+  theme: "default",
   font: "inter",
   pieces: "default",
   board: "default",

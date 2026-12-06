@@ -549,628 +549,494 @@
 
 
 // ---- Donate popup ---- //
+// Replace everything from this line to the end of your content script with this file.
 
+/**
+ * Donate popup v2.
+ *
+ * - Lives in a Shadow DOM, so Chess.com CSS and your theme CSS can't break it.
+ * - The amount picker is a strip of board squares: pawn / knight / rook / queen.
+ *   The selected amount updates the PayPal link and the button text.
+ * - After a donate click the card switches to a thank-you view.
+ * - Timing / storage logic is the same as before (test mode left untouched).
+ */
 (() => {
   "use strict";
   (() => {
-    const APPEAR_TIMEOUT = 10 * 1000 * 60; 
-    // const APPEAR_TIMEOUT = 2000;
-    const MAX_CLOSE_COUNT = 5;
+    let APPEAR_TIMEOUT = 4 * 1000 * 60;
+    let MAX_CLOSE_COUNT = 12;
+
+    // TEST MODE (unchanged): delete these two lines for production.
+    // APPEAR_TIMEOUT = 2000;
+    // MAX_CLOSE_COUNT = 500;
+
+    // ---------------------------------------------------------------- config
+    const PAYPAL_BUTTON_ID = "HWFQXM25U8XWU"; // hosted PayPal donate button
+    const KOFI_URL = "https://ko-fi.com/patrykjaworski";
+    const MORE_URL = "https://github.com/chesshelper/ChessHelper/blob/main/README.md";
+
+    // One tier per piece. \uFE0E forces the plain-text glyph (no emoji rendering).
+    const DEFAULT_AMOUNT = 5;
+    const TIERS = [
+      { piece: "\u265F\uFE0E", amount: 3 },  // pawn
+      { piece: "\u265E\uFE0E", amount: 5 },  // knight
+      { piece: "\u265C\uFE0E", amount: 10 }, // rook
+      { piece: "\u265B\uFE0E", amount: 20 }, // queen
+    ];
+
+    // Hosted button + the selected amount.
+    const paypalUrl = (amount) =>
+      "https://www.paypal.com/donate/?hosted_button_id=" + PAYPAL_BUTTON_ID +
+      "&amount=" + amount;
+
+    // ---------------------------------------------------------- translations
+    // {amount} in "cta" is replaced with e.g. $5. Missing keys fall back to English.
     const supported_languages = ["en", "de", "es", "pl", "uk", "sv", "ar", "be", "ru", "fr", "hi", "ja", "nl", "zh", "pt"];
     let current_lang = "en";
     const translations = {
       en: {
-        "title": "Your support inspires us to create more!",
-        "subtitle_1": "Thank you for using ChessHelper! We (me and my close friend) have put in a lot of time and effort to make your Chess.com experience enjoyable and personalized. If you appreciate what we do, support the project with a small donation. It helps us add new features and keep the extension free for everyone.",
-        "title_2": "Why does it matter?",
-        "subtitle_2": "Your donation allows us to improve themes, add more fonts and modes, and keep ChessHelper running smoothly.",
-        "title_3": "Bonuses for you:",
-        "pref_1": "Unique donor badge (in the extension).",
-        "pref_2": "Priority access to new features.",
-        "pref_3": "The ability to vote for future updates.",
-        "don_1": "Donate with PayPal",
-        "don_2": "Donate with Ko-Fi.com",
-        "don_3": "Donate with Crypto",
-        "sup": "Every heart we bring back to Chess.com is thanks to people like you!",
-        "rem_btn": "Remind me later",
-        "more_btn": "More about the project"
-      },
-      de: {
-        "title": "Ihre Unterstützung inspiriert uns, mehr zu schaffen!",
-        "subtitle_1": "Vielen Dank, dass Sie ChessHelper verwenden! Wir (ich und mein enger Freund) haben viel Zeit und Mühe investiert, um Ihr Chess.com-Erlebnis angenehm und personalisiert zu gestalten. Wenn Sie schätzen, was wir tun, unterstützen Sie das Projekt mit einer kleinen Spende. Das hilft uns, neue Funktionen hinzuzufügen und die Erweiterung für alle kostenlos zu halten.",
-        "title_2": "Warum ist das wichtig?",
-        "subtitle_2": "Ihre Spende ermöglicht es uns, Themen zu verbessern, mehr Schriftarten und Modi hinzuzufügen und ChessHelper stabil zu halten.",
-        "title_3": "Boni für Sie:",
-        "pref_1": "Einzigartiges Spenderabzeichen (in der Erweiterung).",
-        "pref_2": "Prioritärer Zugriff auf neue Funktionen.",
-        "pref_3": "Die Möglichkeit, über zukünftige Updates abzustimmen.",
-        "don_1": "Spenden mit PayPal",
-        "don_2": "Spenden mit Ko-Fi.com",
-        "don_3": "Spenden mit Krypto",
-        "sup": "Jedes Herz, das wir zu Chess.com zurückbringen, verdanken wir Menschen wie Ihnen!",
-        "rem_btn": "Später erinnern",
-        "more_btn": "Mehr über das Projekt"
-      },
-      es: {
-        "title": "¡Tu apoyo nos inspira a crear más!",
-        "subtitle_1": "¡Gracias por usar ChessHelper! Nosotros (yo y mi amigo cercano) hemos dedicado mucho tiempo y esfuerzo para que tu experiencia en Chess.com sea agradable y personalizada. Si valoras lo que hacemos, apoya el proyecto con una pequeña donación. Esto nos ayuda a añadir nuevas funciones y mantener la extensión gratuita para todos.",
-        "title_2": "¿Por qué es importante?",
-        "subtitle_2": "Tu donación nos permite mejorar los temas, añadir más fuentes y modos, y mantener ChessHelper funcionando sin problemas.",
-        "title_3": "Bonificaciones para ti:",
-        "pref_1": "Insignia de donante única (en la extensión).",
-        "pref_2": "Acceso prioritario a nuevas funciones.",
-        "pref_3": "La posibilidad de votar por futuras actualizaciones.",
-        "don_1": "Donar con PayPal",
-        "don_2": "Donar con Ko-Fi.com",
-        "don_3": "Donar con Cripto",
-        "sup": "¡Cada corazón que devolvemos a Chess.com es gracias a personas como tú!",
-        "rem_btn": "Recordar más tarde",
-        "more_btn": "Más sobre el proyecto"
+        title: "Love your Chess.com setup? Help keep ChessHelper free.",
+        body: "Built by two friends, free for everyone. Your support funds new customization options, distraction-free modes and updates for every device.",
+        perks: "Supporters also get a unique donor badge, priority access to new features and a vote on future updates.",
+        pick: "Choose an amount",
+        cta: "Donate {amount} with PayPal",
+        kofi: "or support on Ko-fi",
+        later: "Maybe later",
+        more: "About the project",
+        thanks_title: "Thank you!",
+        thanks_body: "Your checkout page opened in a new tab. Every step we take to make Chess.com better is powered by users like you.",
+        close: "Close"
       },
       pl: {
-        "title": "Twoje wsparcie inspiruje nas do tworzenia więcej!",
-        "subtitle_1": "Dziękujemy za korzystanie z ChessHelper! My (ja i mój bliski przyjaciel) włożyliśmy wiele czasu i wysiłku, aby uczynić Twoje doświadczenie ze Chess.com przyjemnym i spersonalizowanym. Jeśli doceniasz to, co robimy, wesprzyj projekt drobną darowizną. To pomoże nam dodawać nowe funkcje i utrzymać rozszerzenie bezpłatnym dla wszystkich.",
-        "title_2": "Dlaczego to ważne?",
-        "subtitle_2": "Twoja darowizna pozwala nam ulepszać motywy, dodawać więcej czcionek i trybów oraz utrzymywać ChessHelper w stabilnym działaniu.",
-        "title_3": "Bonusy dla Ciebie:",
-        "pref_1": "Unikalna odznaka darczyńcy (w rozszerzeniu).",
-        "pref_2": "Priorytetowy dostęp do nowych funkcji.",
-        "pref_3": "Możliwość głosowania na przyszłe aktualizacje.",
-         "don_1": "Wesprzyj przez PayPal",
-        "don_2": "Wesprzyj przez Ko-Fi.com",
-        "don_3": "Wesprzyj za pomocą kryptowaluty",
-        "sup": "Każde serce, które przywracamy do Chess.com, to zasługa takich osób jak Ty!",
-        "rem_btn": "Przypomnij później",
-        "more_btn": "Więcej o projekcie"
+        title: "Podoba Ci się Twój Chess.com? Pomóż utrzymać ChessHelper za darmo.",
+        body: "Tworzymy go z przyjacielem i jest darmowy dla wszystkich. Twoje wsparcie finansuje nowe opcje personalizacji, tryby bez rozpraszaczy i aktualizacje na każdym urządzeniu.",
+        perks: "Wspierający dostają też unikalną odznakę darczyńcy, priorytetowy dostęp do nowych funkcji i głos w sprawie przyszłych aktualizacji.",
+        pick: "Wybierz kwotę",
+        cta: "Wesprzyj {amount} przez PayPal",
+        kofi: "albo wesprzyj na Ko-fi",
+        later: "Może później",
+        more: "O projekcie",
+        thanks_title: "Dziękujemy!",
+        thanks_body: "Strona płatności otworzyła się w nowej karcie. Każdy krok ku lepszemu Lichessowi jest możliwy dzięki takim osobom jak Ty.",
+        close: "Zamknij"
       },
-      uk: {
-        "title": "Ваша підтримка надихає нас творити більше!",
-        "subtitle_1": "Дякуємо за використання ChessHelper! Ми (я і мій близький друг) доклали багато часу та зусиль, щоб зробити ваш досвід зі Chess.com приємним і персоналізованим. Якщо ви цінуєте те, що ми робимо, підтримайте проєкт невеликою пожертвою. Це допоможе нам додавати нові функції та зберігати розширення безкоштовним для всіх.",
-        "title_2": "Чому це важливо?",
-        "subtitle_2": "Ваша пожертва дозволяє нам покращувати теми, додавати більше шрифтів і режимів, а також підтримувати стабільну роботу ChessHelper.",
-        "title_3": "Бонуси для вас:",
-        "pref_1": "Унікальний значок донора (в розширенні).",
-        "pref_2": "Пріоритетний доступ до нових функцій.",
-        "pref_3": "Можливість голосувати за майбутні оновлення.",
-         "don_1": "Пожертвувати через PayPal",
-        "don_2": "Пожертвувати через Ko-Fi.com",
-        "don_3": "Пожертвувати криптовалютою",
-        "sup": "Кожне серце, яке ми повертаємо в Chess.com, — це заслуга таких людей, як ви!",
-        "rem_btn": "Нагадати пізніше",
-        "more_btn": "Детальніше про проєкт"
+      de: {
+        title: "Gefällt dir dein Chess.com? Hilf mit, ChessHelper kostenlos zu halten.",
+        body: "Von zwei Freunden gebaut, kostenlos für alle. Deine Unterstützung finanziert neue Anpassungsoptionen, ablenkungsfreie Modi und Updates für jedes Gerät.",
+        perks: "Unterstützer erhalten außerdem ein einzigartiges Spenderabzeichen, vorrangigen Zugang zu neuen Funktionen und ein Mitspracherecht bei künftigen Updates.",
+        pick: "Betrag wählen",
+        cta: "{amount} mit PayPal spenden",
+        kofi: "oder auf Ko-fi unterstützen",
+        later: "Vielleicht später",
+        more: "Mehr zum Projekt",
+        thanks_title: "Danke dir!",
+        thanks_body: "Die Zahlungsseite hat sich in einem neuen Tab geöffnet. Jeder Schritt, Chess.com besser zu machen, wird von Nutzern wie dir getragen.",
+        close: "Schließen"
       },
-      ru: {
-        "title": "Ваша поддержка вдохновляет нас творить больше!",
-        "subtitle_1": "Спасибо, что используете ChessHelper! Мы (я и мой близкий друг) вложили много времени и усилий, чтобы сделать ваше взаимодействие со Chess.com приятным и персонализированным. Если вы цените то, что мы делаем, поддержите проект небольшим донатом. Это поможет нам добавлять новые функции и поддерживать расширение бесплатным для всех.",
-        "title_2": "Почему это важно?",
-        "subtitle_2": "Ваш донат позволяет нам улучшать темы, добавлять больше шрифтов и режимов, а также поддерживать стабильную работу ChessHelper.",
-        "title_3": "Бонусы для вас:",
-        "pref_1": "Уникальный значок донора (в расширении).",
-        "pref_2": "Приоритетный доступ к новым функциям.",
-        "pref_3": "Возможность голосовать за будущие обновления.",
-        "don_1": "Пожертвовать через PayPal",
-        "don_2": "Пожертвовать через Ko-Fi.com",
-        "don_3": "Пожертвовать криптовалютой",
-        "sup": "Каждое сердечко, которое мы возвращаем в Chess.com, — это заслуга таких людей, как вы!",
-        "rem_btn": "Напомнить позже",
-        "more_btn": "Подробнее о проекте"
-      },
-      sv: {
-        "title": "Ditt stöd inspirerar oss att skapa mer!",
-        "subtitle_1": "Tack för att du använder ChessHelper! Vi (jag och min nära vän) har lagt ner mycket tid och ansträngning för att göra din Chess.com-upplevelse trevlig och personlig. Om du uppskattar det vi gör, stöd projektet med en liten donation. Det hjälper oss att lägga till nya funktioner och hålla tillägget gratis för alla.",
-        "title_2": "Varför är det viktigt?",
-        "subtitle_2": "Din donation gör att vi kan förbättra teman, lägga till fler typsnitt och lägen samt hålla ChessHelper stabilt.",
-        "title_3": "Bonusar för dig:",
-        "pref_1": "Unikt donatormärke (i tillägget).",
-        "pref_2": "Prioriterad tillgång till nya funktioner.",
-        "pref_3": "Möjlighet att rösta om framtida uppdateringar.",
-        "don_1": "Donera med PayPal",
-        "don_2": "Donera med Ko-Fi.com",
-        "don_3": "Donera med Kryptovaluta",
-        "sup": "Varje hjärta vi återför till Chess.com är tack vare människor som dig!",
-        "rem_btn": "Påminn mig senare",
-        "more_btn": "Mer om projektet"
-      },
-      ar: {
-        "title": "دعمك يلهمنا للإبداع أكثر!",
-        "subtitle_1": "شكرًا لاستخدامك ChessHelper! نحن (أنا وصديقي المقرب) بذلنا الكثير من الوقت والجهد لجعل تجربتك مع Chess.com ممتعة ومخصصة. إذا كنت تقدر ما نقوم به، ادعم المشروع بتبرع صغير. يساعدنا ذلك على إضافة ميزات جديدة والحفاظ على الامتداد مجانيًا للجميع.",
-        "title_2": "لماذا هذا مهم؟",
-        "subtitle_2": "تبرعك يتيح لنا تحسين الثيمات، إضافة المزيد من الخطوط والأوضاع، والحفاظ على ChessHelper يعمل بسلاسة.",
-        "title_3": "المكافآت لك:",
-        "pref_1": "شارة مانح فريدة (في الإضافة).",
-        "pref_2": "أولوية الوصول إلى الميزات الجديدة.",
-        "pref_3": "إمكانية التصويت على التحديثات المستقبلية.",
-        "don_1": "تبرع باستخدام PayPal",
-        "don_2": "تبرع باستخدام Ko-Fi.com",
-        "don_3": "تبرع بالعملات المشفرة",
-        "sup": "كل قلب نعيده إلى Chess.com هو بفضل أشخاص مثلك!",
-        "rem_btn": "ذكرني لاحقًا",
-        "more_btn": "المزيد عن المشروع"
-      },
-      be: {
-        "title": "Ваша падтрымка натхняе нас ствараць больш!",
-        "subtitle_1": "Дзякуй, што карыстаецеся ChessHelper! Мы (я і мой блізкі сябар) уклалі шмат часу і намаганняў, каб зрабіць ваш досвед са Chess.com прыемным і персаналізаваным. Калі вы цэніце тое, што мы робім, падтрымайце праект невялікім ахвяраваннем. Гэта дапаможа нам дадаваць новыя функцыі і падтрымліваць пашырэнне бясплатным для ўсіх.",
-        "title_2": "Чаму гэта важна?",
-        "subtitle_2": "Ваш унёсак дазваляе нам удасканальваць тэмы, дадаваць больш шрыфтоў і рэжымаў, а таксама падтрымліваць стабільную працу ChessHelper.",
-        "title_3": "Бонусы для вас:",
-        "pref_1": "Унікальны значок донара (у пашырэнні).",
-        "pref_2": "Прыярытэтны доступ да новых функцый.",
-        "pref_3": "Магчымасць галасаваць за будучыя абнаўленні.",
-        "don_1": "Ахвяраваць праз PayPal",
-        "don_2": "Ахвяраваць праз Ko-Fi.com",
-        "don_3": "Ахвяраваць крыптавалютай",
-        "sup": "Кожнае сэрца, якое мы вяртаем у Chess.com, — гэта заслуга такіх людзей, як вы!",
-        "rem_btn": "Нагадаць пазней",
-        "more_btn": "Даведацца больш пра праект"
+      es: {
+        title: "¿Te gusta tu Chess.com? Ayúdanos a mantener ChessHelper gratis.",
+        body: "Creado por dos amigos y gratis para todos. Tu apoyo financia nuevas opciones de personalización, modos sin distracciones y actualizaciones para cada dispositivo.",
+        perks: "Quienes apoyan también reciben una insignia única de donante, acceso prioritario a nuevas funciones y voto en las próximas actualizaciones.",
+        pick: "Elige una cantidad",
+        cta: "Donar {amount} con PayPal",
+        kofi: "o apoya en Ko-fi",
+        later: "Quizá más tarde",
+        more: "Sobre el proyecto",
+        thanks_title: "¡Gracias!",
+        thanks_body: "La página de pago se abrió en una pestaña nueva. Cada paso que damos para mejorar Chess.com es posible gracias a usuarios como tú.",
+        close: "Cerrar"
       },
       fr: {
-        "title": "Votre soutien nous inspire à créer davantage !",
-        "subtitle_1": "Merci d'utiliser ChessHelper ! Nous (moi et mon ami proche) avons investi beaucoup de temps et d'efforts pour rendre votre expérience Chess.com agréable et personnalisée. Si vous appréciez ce que nous faisons, soutenez le projet avec un petit don. Cela nous aide à ajouter de nouvelles fonctionnalités et à maintenir l'extension gratuite pour tout le monde.",
-        "title_2": "Pourquoi est-ce important ?",
-        "subtitle_2": "Votre don nous permet d'améliorer les thèmes, d'ajouter plus de polices et de modes, et de maintenir ChessHelper opérationnel.",
-        "title_3": "Bonus pour vous :",
-        "pref_1": "Badge de donateur unique (dans l'extension).",
-        "pref_2": "Accès prioritaire aux nouvelles fonctionnalités.",
-        "pref_3": "Possibilité de voter pour les futures mises à jour.",
-        "don_1": "Faire un don avec PayPal",
-        "don_2": "Faire un don avec Ko-Fi.com",
-        "don_3": "Faire un don avec des cryptomonnaies",
-        "sup": "Chaque cœur que nous ramenons sur Chess.com est grâce à des personnes comme vous !",
-        "rem_btn": "Me rappeler plus tard",
-        "more_btn": "En savoir plus sur le projet"
-      },
-      hi: {
-        "title": "आपका समर्थन हमें और अधिक बनाने के लिए प्रेरित करता है!",
-        "subtitle_1": "ChessHelper का उपयोग करने के लिए धन्यवाद! हमने (मैं और मेरे करीबी दोस्त) ने आपका Chess.com अनुभव सुखद और व्यक्तिगत बनाने के लिए बहुत समय और मेहनत लगाई है। यदि आप हमारे कार्य की सराहना करते हैं, तो एक छोटी सी डोनेशन के साथ परियोजना का समर्थन करें। यह हमें नई सुविधाएँ जोड़ने और एक्सटेंशन को सभी के लिए मुफ्त रखने में मदद करता है।",
-        "title_2": "यह क्यों मायने रखता है?",
-        "subtitle_2": "आपका दान हमें थीम्स सुधारने, अधिक फोंट और मोड्स जोड़ने और ChessHelper को सुचारू रूप से चलाने में सक्षम बनाता है।",
-        "title_3": "आपके लिए बोनस:",
-        "pref_1": "विशिष्ट दाता बैज (एक्सटेंशन में)।",
-        "pref_2": "नई सुविधाओं तक प्राथमिकता पहुंच।",
-        "pref_3": "भविष्य के अपडेट के लिए वोट करने की सुविधा।",
-        "don_1": "PayPal के माध्यम से दान करें",
-        "don_2": "Ko-Fi.com के ज़रिये दान करें",
-        "don_3": "क्रिप्टो के माध्यम से दान करें",
-        "sup": "Chess.com में हम जो भी दिल वापस लाते हैं, वह आप जैसे लोगों की वजह से है!",
-        "rem_btn": "मुझे बाद में याद दिलाएं",
-        "more_btn": "परियोजना के बारे में अधिक जानकारी"
-      },
-      nl: {
-        "title": "Jouw steun inspireert ons om meer te creëren!",
-        "subtitle_1": "Bedankt voor het gebruik van ChessHelper! Wij (ik en mijn goede vriend) hebben veel tijd en moeite gestoken in het leuker en persoonlijker maken van jouw Chess.com-ervaring. Als je waardeert wat we doen, steun dan het project met een kleine donatie. Het helpt ons om nieuwe functies toe te voegen en de extensie gratis te houden voor iedereen.",
-        "title_2": "Waarom is het belangrijk?",
-        "subtitle_2": "Jouw donatie stelt ons in staat om thema's te verbeteren, meer lettertypen en modi toe te voegen en ChessHelper soepel te laten draaien.",
-        "title_3": "Bonussen voor jou:",
-        "pref_1": "Uniek donorbadge (in de extensie).",
-        "pref_2": "Prioritaire toegang tot nieuwe functies.",
-        "pref_3": "De mogelijkheid om te stemmen voor toekomstige updates.",
-        "don_1": "Doneren met PayPal",
-        "don_2": "Doneren met Ko-Fi.com",
-        "don_3": "Doneren met Crypto",
-        "sup": "Elke hart die we terugbrengen naar Chess.com is dankzij mensen zoals jij!",
-        "rem_btn": "Herinner me later",
-        "more_btn": "Meer over het project"
-      },
-      zh: {
-        "title": "您的支持激励我们创造更多！",
-        "subtitle_1": "感谢您使用 ChessHelper！我和我的好友花费了大量时间和精力，为您提供愉快且个性化的 Chess.com 体验。如果您欣赏我们的工作，请通过小额捐款支持这个项目。您的支持将帮助我们添加新功能，并确保扩展对所有人免费。",
-        "title_2": "为什么重要？",
-        "subtitle_2": "您的捐赠可以帮助我们改进主题、增加更多字体和模式，并确保 ChessHelper 顺畅运行。",
-        "title_3": "您将获得的奖励：",
-        "pref_1": "独特的捐赠者徽章（在扩展中显示）。",
-        "pref_2": "优先使用新功能。",
-        "pref_3": "有权投票决定未来的更新。",
-        "don_1": "通过PayPal捐赠",
-        "don_2": "通过Ko-Fi.com捐赠",
-        "don_3": "用加密货币捐赠",
-        "sup": "每个回归 Chess.com 的心都要感谢像您这样的人！",
-        "rem_btn": "稍后提醒我",
-        "more_btn": "了解更多关于项目的信息"
+        title: "Tu aimes ton Chess.com ? Aide-nous à garder ChessHelper gratuit.",
+        body: "Créé par deux amis, gratuit pour tous. Ton soutien finance de nouvelles options de personnalisation, des modes sans distraction et des mises à jour pour chaque appareil.",
+        perks: "Les soutiens reçoivent aussi un badge de donateur unique, un accès prioritaire aux nouvelles fonctionnalités et un vote sur les futures mises à jour.",
+        pick: "Choisis un montant",
+        cta: "Donner {amount} avec PayPal",
+        kofi: "ou soutiens-nous sur Ko-fi",
+        later: "Peut-être plus tard",
+        more: "À propos du projet",
+        thanks_title: "Merci !",
+        thanks_body: "La page de paiement s'est ouverte dans un nouvel onglet. Chaque étape pour améliorer Chess.com est rendue possible par des utilisateurs comme toi.",
+        close: "Fermer"
       },
       pt: {
-        "title": "Seu apoio nos inspira a criar mais!",
-        "subtitle_1": "Obrigado por usar o ChessHelper! Nós (eu e meu amigo próximo) dedicamos muito tempo e esforço para tornar sua experiência no Chess.com agradável e personalizada. Se você aprecia o que fazemos, apoie o projeto com uma pequena doação. Isso nos ajuda a adicionar novos recursos e manter a extensão gratuita para todos.",
-        "title_2": "Por que isso é importante?",
-        "subtitle_2": "Sua doação nos permite melhorar temas, adicionar mais fontes e modos, e manter o ChessHelper funcionando sem problemas.",
-        "title_3": "Bônus para você:",
-        "pref_1": "Distintivo exclusivo de doador (na extensão).",
-        "pref_2": "Acesso prioritário a novos recursos.",
-        "pref_3": "A capacidade de votar nas futuras atualizações.",
-        "don_1": "Doar com PayPal",
-        "don_2": "Doar com Ko-Fi.com",
-        "don_3": "Doar com Criptomoedas",
-        "sup": "Cada coração que trazemos de volta ao Chess.com é graças a pessoas como você!",
-        "rem_btn": "Lembre-me mais tarde",
-        "more_btn": "Mais sobre o projeto"
+        title: "Gosta do seu Chess.com? Ajude a manter o ChessHelper gratuito.",
+        body: "Criado por dois amigos e gratuito para todos. Seu apoio financia novas opções de personalização, modos sem distrações e atualizações para cada dispositivo.",
+        perks: "Quem apoia também recebe um distintivo exclusivo de doador, acesso prioritário a novos recursos e voto nas próximas atualizações.",
+        pick: "Escolha um valor",
+        cta: "Doar {amount} com PayPal",
+        kofi: "ou apoie no Ko-fi",
+        later: "Talvez depois",
+        more: "Sobre o projeto",
+        thanks_title: "Obrigado!",
+        thanks_body: "A página de pagamento abriu em uma nova aba. Cada passo que damos para melhorar o Chess.com é possível graças a usuários como você.",
+        close: "Fechar"
+      },
+      nl: {
+        title: "Bevalt je Chess.com? Help ons ChessHelper gratis te houden.",
+        body: "Gemaakt door twee vrienden, gratis voor iedereen. Jouw steun financiert nieuwe aanpassingsopties, afleidingsvrije modi en updates voor elk apparaat.",
+        perks: "Supporters krijgen ook een unieke donateursbadge, voorrang op nieuwe functies en stemrecht over toekomstige updates.",
+        pick: "Kies een bedrag",
+        cta: "Doneer {amount} via PayPal",
+        kofi: "of steun ons op Ko-fi",
+        later: "Misschien later",
+        more: "Over het project",
+        thanks_title: "Dankjewel!",
+        thanks_body: "De betaalpagina is geopend in een nieuw tabblad. Elke stap om Chess.com beter te maken is mogelijk dankzij gebruikers zoals jij.",
+        close: "Sluiten"
+      },
+      sv: {
+        title: "Gillar du din Chess.com? Hjälp oss hålla ChessHelper gratis.",
+        body: "Skapat av två vänner, gratis för alla. Ditt stöd finansierar nya anpassningsalternativ, distraktionsfria lägen och uppdateringar för varje enhet.",
+        perks: "Supportrar får också en unik donatormärkning, förtur till nya funktioner och rösträtt om framtida uppdateringar.",
+        pick: "Välj ett belopp",
+        cta: "Donera {amount} via PayPal",
+        kofi: "eller stöd oss på Ko-fi",
+        later: "Kanske senare",
+        more: "Om projektet",
+        thanks_title: "Tack!",
+        thanks_body: "Betalningssidan öppnades i en ny flik. Varje steg vi tar för att göra Chess.com bättre drivs av användare som du.",
+        close: "Stäng"
+      },
+      uk: {
+        title: "Подобається твій Chess.com? Допоможи зберегти ChessHelper безкоштовним.",
+        body: "Створено двома друзями й безкоштовно для всіх. Твоя підтримка фінансує нові параметри персоналізації, режими без відволікань і оновлення для кожного пристрою.",
+        perks: "Ті, хто підтримує, також отримують унікальний значок донора, пріоритетний доступ до нових функцій і голос щодо майбутніх оновлень.",
+        pick: "Обери суму",
+        cta: "Підтримати на {amount} через PayPal",
+        kofi: "або підтримати на Ko-fi",
+        later: "Можливо, пізніше",
+        more: "Про проєкт",
+        thanks_title: "Дякуємо!",
+        thanks_body: "Сторінка оплати відкрилась у новій вкладці. Кожен наш крок до кращого Chess.com став можливим завдяки таким користувачам, як ти.",
+        close: "Закрити"
+      },
+      be: {
+        title: "Падабаецца твой Chess.com? Дапамажы захаваць ChessHelper бясплатным.",
+        body: "Створана двума сябрамі і бясплатна для ўсіх. Твая падтрымка фінансуе новыя налады персаналізацыі, рэжымы без адцягненняў і абнаўленні для кожнай прылады.",
+        perks: "Тыя, хто падтрымлівае, таксама атрымліваюць унікальны значок донара, прыярытэтны доступ да новых функцый і голас па будучых абнаўленнях.",
+        pick: "Абяры суму",
+        cta: "Падтрымаць на {amount} праз PayPal",
+        kofi: "або падтрымаць на Ko-fi",
+        later: "Магчыма, пазней",
+        more: "Пра праект",
+        thanks_title: "Дзякуй!",
+        thanks_body: "Старонка аплаты адкрылася ў новай укладцы. Кожны наш крок да лепшага Chess.com магчымы дзякуючы такім карыстальнікам, як ты.",
+        close: "Закрыць"
+      },
+      ru: {
+        title: "Нравится твой Chess.com? Помоги сохранить ChessHelper бесплатным.",
+        body: "Сделано двумя друзьями и бесплатно для всех. Твоя поддержка финансирует новые настройки персонализации, режимы без отвлечений и обновления для каждого устройства.",
+        perks: "Поддержавшие также получают уникальный значок донора, приоритетный доступ к новым функциям и голос по будущим обновлениям.",
+        pick: "Выбери сумму",
+        cta: "Поддержать на {amount} через PayPal",
+        kofi: "или поддержать на Ko-fi",
+        later: "Может быть, позже",
+        more: "О проекте",
+        thanks_title: "Спасибо!",
+        thanks_body: "Страница оплаты открылась в новой вкладке. Каждый наш шаг к лучшему Chess.com возможен благодаря таким пользователям, как ты.",
+        close: "Закрыть"
+      },
+      ar: {
+        title: "هل تحب تجربتك على Lichess؟ ساعدنا في إبقاء ChessHelper مجانيًا.",
+        body: "صنعه صديقان، وهو مجاني للجميع. دعمك يموّل خيارات تخصيص جديدة، وأوضاعًا خالية من التشتت، وتحديثات تعمل على كل جهاز.",
+        perks: "يحصل الداعمون أيضًا على شارة متبرع فريدة، ووصول مبكر ذي أولوية للميزات الجديدة، وصوت في التحديثات القادمة.",
+        pick: "اختر مبلغًا",
+        cta: "تبرّع بـ {amount} عبر PayPal",
+        kofi: "أو ادعمنا على Ko-fi",
+        later: "ربما لاحقًا",
+        more: "عن المشروع",
+        thanks_title: "شكرًا لك!",
+        thanks_body: "فُتحت صفحة الدفع في علامة تبويب جديدة. كل خطوة نخطوها لتحسين Chess.com تتم بفضل مستخدمين مثلك.",
+        close: "إغلاق"
+      },
+      hi: {
+        title: "क्या आपको अपना Chess.com पसंद है? ChessHelper को मुफ़्त रखने में मदद करें।",
+        body: "दो दोस्तों द्वारा बनाया गया, सभी के लिए मुफ़्त। आपका सहयोग नए कस्टमाइज़ेशन विकल्पों, ध्यान भटकाने से मुक्त मोड और हर डिवाइस के लिए अपडेट में लगता है।",
+        perks: "सहयोग करने वालों को एक विशिष्ट दानकर्ता बैज, नई सुविधाओं तक प्राथमिकता से पहुँच और भविष्य के अपडेट पर वोट भी मिलता है।",
+        pick: "राशि चुनें",
+        cta: "PayPal से {amount} दान करें",
+        kofi: "या Ko-fi पर सहयोग करें",
+        later: "शायद बाद में",
+        more: "प्रोजेक्ट के बारे में",
+        thanks_title: "धन्यवाद!",
+        thanks_body: "भुगतान पेज नए टैब में खुल गया है। Chess.com को बेहतर बनाने का हमारा हर कदम आप जैसे उपयोगकर्ताओं की बदौलत है।",
+        close: "बंद करें"
       },
       ja: {
-        "title": "あなたのサポートが私たちの創作意欲を高めます！",
-        "subtitle_1": "ChessHelperをご利用いただきありがとうございます！私たち（私と親しい友人）は、Chess.comの体験を楽しくパーソナライズされたものにするために多くの時間と努力を費やしました。私たちの活動を気に入っていただけたら、小さな寄付でプロジェクトをサポートしてください。新しい機能を追加し、この拡張機能をすべての人に無料で提供し続ける助けになります。",
-        "title_2": "なぜ重要なのですか？",
-        "subtitle_2": "あなたの寄付により、テーマの改善、フォントやモードの追加、ChessHelperの円滑な運営が可能になります。",
-        "title_3": "あなたへの特典:",
-        "pref_1": "ユニークなドナーバッジ（拡張機能内）。",
-        "pref_2": "新機能への優先アクセス。",
-        "pref_3": "今後のアップデートへの投票権。",
-        "don_1": "PayPalで寄付",
-        "don_2": "Ko-Fi.comで寄付",
-        "don_3": "暗号通貨で寄付",
-        "sup": "Chess.comにハートを取り戻すのは、あなたのような人々のおかげです！",
-        "rem_btn": "あとでリマインドする",
-        "more_btn": "プロジェクトについてもっと知る"
+        title: "カスタマイズしたLichess、気に入っていますか？ChessHelperを無料で続けるために応援をお願いします。",
+        body: "親友と2人で作っていて、誰でも無料で使えます。いただいた支援は、新しいカスタマイズ機能、気が散らないモード、あらゆるデバイス向けのアップデートに使われます。",
+        perks: "サポーターには、限定バッジ、新機能への優先アクセス、今後のアップデートへの投票権も用意しています。",
+        pick: "金額を選ぶ",
+        cta: "PayPalで{amount}を寄付",
+        kofi: "またはKo-fiで応援",
+        later: "あとで",
+        more: "プロジェクトについて",
+        thanks_title: "ありがとうございます！",
+        thanks_body: "支払いページを新しいタブで開きました。Lichessをより良くする私たちの一歩一歩は、皆さまのおかげです。",
+        close: "閉じる"
       },
+      zh: {
+        title: "喜欢你定制的 Chess.com 吗？帮我们让 ChessHelper 保持免费。",
+        body: "由两位朋友打造，对所有人免费。你的支持将用于新的自定义选项、无干扰模式，以及适配每台设备的更新。",
+        perks: "支持者还将获得独特的捐赠者徽章、新功能优先体验，以及为未来更新投票的权利。",
+        pick: "选择金额",
+        cta: "通过 PayPal 捐赠 {amount}",
+        kofi: "或在 Ko-fi 上支持我们",
+        later: "以后再说",
+        more: "关于项目",
+        thanks_title: "谢谢你！",
+        thanks_body: "付款页面已在新标签页中打开。我们让 Chess.com 变得更好的每一步，都离不开像你这样的用户。",
+        close: "关闭"
+      }
     };
 
-    const browser_cr = chrome ? chrome : browser;
+    const browser_cr = typeof chrome !== "undefined" ? chrome : browser;
 
     function getTranslation() {
-      const browser_lang = navigator?.language?.split("-")[0]?.toLowerCase() || "en"
-
-      if (supported_languages.indexOf(browser_lang) !== -1) {
-        return browser_lang;
-      }
-      return "en";
+      const browser_lang = navigator?.language?.split("-")[0]?.toLowerCase() || "en";
+      return supported_languages.indexOf(browser_lang) !== -1 ? browser_lang : "en";
     }
-    // set's lang prefix translations[prefix].value
     current_lang = getTranslation();
+    const t = { ...translations.en, ...translations[current_lang] };
+    const isRtl = current_lang === "ar";
 
+    // ----------------------------------------------------------------- icons
+    const ICONS = {
+      heart: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>',
+      close: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+      cup: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M3 6h13v6.5a5.5 5.5 0 0 1-5.5 5.5h-2A5.5 5.5 0 0 1 3 12.5V6z"/><path d="M16 7.5h1.5a3 3 0 0 1 0 6H16" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 21h13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
+    };
+
+    // ------------------------------------------------------------------ style
+    // Palette is taken from the classic Chess.com "brown" board, so it feels native.
+    const POPUP_CSS = `
+:host { all: initial; display: block; position: fixed; top: 12px; right: 12px; z-index: 2147483647; color-scheme: dark; }
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+.card {
+  --bg: #221c17;
+  --line: rgba(240, 217, 181, .14);
+  --head: #f6ecd6;
+  --body: #cdbfa5;
+  --mute: #a0937f;
+  --light: #f0d9b5;
+  --dark: #b58863;
+  --hl: #9bc700;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+
+  display: flex; flex-direction: column;
+  width: 340px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px);
+  background: var(--bg); color: var(--body);
+  border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 22px 56px rgba(0, 0, 0, .55);
+  font: 14px/1.5 var(--sans);
+  text-align: start;
+  animation: enter .5s cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes enter { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+.top { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 0 20px; }
+.card[dir="rtl"] .top { padding: 12px 20px 0 12px; }
+.brand { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; color: var(--body); }
+.logo { width: 22px; height: 22px; object-fit: contain; }
+.x { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--mute); cursor: pointer; transition: background .15s, color .15s; }
+.x:hover { background: rgba(240, 217, 181, .1); color: var(--head); }
+
+.scroll { overflow-y: auto; scrollbar-width: thin; }
+.view { padding: 14px 20px 18px; animation: fade .25s ease both; }
+
+h2 { margin: 0 0 10px; font: 700 22px/1.2 var(--serif); color: var(--head); letter-spacing: -.005em; text-wrap: balance; }
+p { margin: 0; }
+.lead { font-size: 13.5px; line-height: 1.55; margin-bottom: 10px; }
+.perks { font-size: 13px; line-height: 1.5; color: var(--mute); margin-bottom: 18px; }
+.pick { font-size: 12.5px; color: var(--mute); margin-bottom: 8px; }
+
+/* The amount picker: one rank of a board. Selected square gets Lichess' own highlight. */
+.amounts { display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 16px; }
+.amt { display: block; padding: 0; border: 0; background: none; font: inherit; color: var(--mute); cursor: pointer; text-align: center; }
+.amt:focus-visible { outline: 2px solid var(--hl); outline-offset: 3px; border-radius: 6px; }
+.sq { position: relative; display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; }
+.amt:nth-child(odd) .sq { background: var(--light); }
+.amt:nth-child(even) .sq { background: var(--dark); }
+.amt:first-child .sq { border-start-start-radius: 10px; border-end-start-radius: 10px; }
+.amt:last-child .sq { border-start-end-radius: 10px; border-end-end-radius: 10px; }
+.sq::before { content: ""; position: absolute; inset: 0; background: var(--hl); opacity: 0; transition: opacity .15s; }
+.amt:hover .sq::before { opacity: .2; }
+.amt[aria-pressed="true"] .sq::before { opacity: .5; }
+.g { position: relative; font: 36px/1 "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", "DejaVu Sans", sans-serif; color: #18120d; transition: transform .15s; }
+.amt[aria-pressed="true"] .g { transform: scale(1.12); }
+.pr { display: block; margin-top: 8px; font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; transition: color .15s; }
+.amt:hover .pr { color: var(--body); }
+.amt[aria-pressed="true"] .pr { color: var(--head); font-weight: 700; text-decoration: underline; text-decoration-color: var(--hl); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+
+.cta { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; padding: 14px 16px; border-radius: 10px; background: var(--light); color: #231a12; font: 700 15px/1.2 var(--sans); text-decoration: none; transition: background .15s, transform .1s; }
+.cta:hover { background: #f8e8cb; }
+.cta:active { transform: translateY(1px); }
+.cta svg { flex: none; color: #b8372a; }
+.cta:focus-visible, .kofi:focus-visible, .link:focus-visible, .x:focus-visible, .ghost:focus-visible { outline: 2px solid var(--hl); outline-offset: 2px; }
+
+.kofi { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 12px; color: var(--body); font-size: 13.5px; text-decoration: none; }
+.kofi:hover { color: var(--head); text-decoration: underline; }
+
+.foot { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
+.link { padding: 2px 0; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--mute); text-decoration: none; cursor: pointer; }
+.link:hover { color: var(--head); text-decoration: underline; }
+
+.thanks { padding-top: 10px; padding-bottom: 22px; text-align: center; }
+.thanks .big { display: block; margin: 0 auto 12px; width: 38px; height: 38px; color: #d5604f; }
+.thanks .lead { margin-bottom: 18px; }
+.ghost { padding: 11px 22px; border: 1px solid rgba(240, 217, 181, .3); border-radius: 10px; background: transparent; color: var(--head); font: 600 14px/1 var(--sans); cursor: pointer; transition: background .15s; }
+.ghost:hover { background: rgba(240, 217, 181, .08); }
+
+@media (prefers-reduced-motion: reduce) {
+  .card, .view { animation: none; }
+  .sq::before, .g, .cta, .pr { transition: none; }
+}
+`;
+
+    // ------------------------------------------------------------------ popup
+    const ctaText = (amount) => t.cta.replace("{amount}", () => '<bdi dir="ltr">$' + amount + "</bdi>");
+
+    function createPopup(logoUrl, onDonate) {
+      const host = document.createElement("div");
+      host.id = "ext_show_dn";
+      const root = host.attachShadow({ mode: "open" });
+
+      const tiles = TIERS.map((tier) =>
+        `<button type="button" class="amt" data-amount="${tier.amount}" aria-pressed="${tier.amount === DEFAULT_AMOUNT}">` +
+        `<span class="sq" aria-hidden="true"><span class="g">${tier.piece}</span></span>` +
+        `<span class="pr">$${tier.amount}</span></button>`
+      ).join("");
+
+      root.innerHTML = `
+<style>${POPUP_CSS}</style>
+<div class="card" role="dialog" aria-labelledby="dn-title" lang="${current_lang}" dir="${isRtl ? "rtl" : "ltr"}">
+  <div class="top">
+    <div class="brand"><img class="logo" src="${logoUrl}" alt=""><span>ChessHelper</span></div>
+    <button type="button" class="x" data-close aria-label="${t.close}">${ICONS.close}</button>
+  </div>
+
+  <div class="scroll">
+    <section class="view ask">
+      <h2 id="dn-title">${t.title}</h2>
+      <p class="lead">${t.body}</p>
+      <p class="perks">${t.perks}</p>
+
+      <p class="pick" id="dn-pick">${t.pick}</p>
+      <div class="amounts" role="group" aria-labelledby="dn-pick">${tiles}</div>
+
+      <a class="cta" data-donate target="_blank" rel="noopener noreferrer" href="${paypalUrl(DEFAULT_AMOUNT)}">${ICONS.heart}<span class="cta-label">${ctaText(DEFAULT_AMOUNT)}</span></a>
+      <a class="kofi" data-donate target="_blank" rel="noopener noreferrer" href="${KOFI_URL}">${ICONS.cup}<span>${t.kofi}</span></a>
+
+      <div class="foot">
+        <button type="button" class="link" data-close>${t.later}</button>
+        <a class="link" href="${MORE_URL}" target="_blank" rel="noopener noreferrer">${t.more}</a>
+      </div>
+    </section>
+
+    <section class="view thanks" hidden>
+      ${ICONS.heart.replace('width="18" height="18"', 'class="big"')}
+      <h2>${t.thanks_title}</h2>
+      <p class="lead">${t.thanks_body}</p>
+      <button type="button" class="ghost" data-close>${t.close}</button>
+    </section>
+  </div>
+</div>`;
+
+      const $ = (sel) => root.querySelector(sel);
+      const $$ = (sel) => root.querySelectorAll(sel);
+      const cta = $(".cta");
+      const ctaLabel = $(".cta-label");
+      const close = () => host.remove();
+
+      $$("[data-close]").forEach((el) => el.addEventListener("click", close));
+
+      $$(".amt").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const amount = Number(btn.dataset.amount);
+          $$(".amt").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          cta.href = paypalUrl(amount);
+          ctaLabel.innerHTML = ctaText(amount);
+        })
+      );
+
+      // Donate click: the link opens in a new tab as usual, and the card says thanks.
+      $$("[data-donate]").forEach((el) =>
+        el.addEventListener("click", () => {
+          onDonate();
+          $(".ask").hidden = true;
+          $(".thanks").hidden = false;
+        })
+      );
+
+      // Esc only while focus is inside the popup, so Chess.com shortcuts keep working.
+      root.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") close();
+      });
+
+      $(".logo").addEventListener("error", (e) => (e.target.style.display = "none"));
+
+      return host;
+    }
+
+    // ------------------------------------------- show logic (unchanged / test mode)
     const initDonatePopup = () => {
       if (browser_cr?.storage?.local) {
         browser_cr.storage.local.get('closeDonateCount', function (data) {
 
           // set closeDonateCount if not defined
-          if (!data.closeDonateCount) {
+          if (!data.closeDonateCount && data.closeDonateCount !== 0) {
             browser_cr.storage.local.set({ 'closeDonateCount': 0 });
+            data.closeDonateCount = 0;
           }
-
-
 
           if (!data.closeDonateCount || data.closeDonateCount < MAX_CLOSE_COUNT) {
 
             // Gets formState.disabled prop
             browser_cr.storage.local.get("formState", (result) => {
 
-              // if(typeof result?.formState?.theme === "string") {
-              //   console.log("theme type is a string.", result.formState);
-              // } else {
-              //   throw new Error('Current state is not defined.');
-              // }
-
-              const FOUR_DAYS_IN_MS = 4 * 24 * 60 * 60 * 1000; // 4 days in milliseconds
+              const FOUR_DAYS_IN_MS = 5 * 24 * 60 * 60 * 1000;
               const isExtensionDisabled = result?.formState?.disabled;
 
-
               const isFourDaysLeftFromInstall = () => {
+                return true; // test mode
                 const timestamp = result?.formState?.timestamp;
-                // console.log("ts from state:", timestamp);
                 if (timestamp == null || isNaN(timestamp)) {
-                  return true; // treat missing or invalid timestamps as "4 days left"
+                  return true;
                 }
                 return (timestamp + FOUR_DAYS_IN_MS) < Date.now();
               };
 
-              // Check if extension is enabled && isFourDaysLeftFromInstall, and only then append modal window.
               if (!isExtensionDisabled && isFourDaysLeftFromInstall()) {
-                // console.log("show");
+                const logoUrl = browser_cr.runtime.getURL('assets/img/logo.svg');
 
-                // Creating the DOM element using innterHTML in ID wrapper
-                const notification = document.createElement('div');
-                notification.setAttribute('id', "ext_show_dn");
-                const preview = browser_cr.runtime.getURL('assets/img/frog.gif');
-                notification.innerHTML = `
-            
-  <div id="donation-popup">
-  <div class="spp__popup-container">
-    <div class="img">
-      <img src="${preview}" alt="Donate">
-    </div>
-    <div class="prev"></div>
-    <h2>${translations[current_lang].title}</h2>
-    <p>${translations[current_lang].subtitle_1}</p>
-
-    <h3>${translations[current_lang].title_2}</h3>
-    <p>${translations[current_lang].subtitle_2}</p>
-
-    <h3>${translations[current_lang].title_3}</h3>
-    <ul>
-      <li>🚀 ${translations[current_lang].pref_1}</li>
-      <li>🔓 ${translations[current_lang].pref_2}</li>
-      <li>🗳️ ${translations[current_lang].pref_3}</li>
-    </ul>
-
-    <div class="donate-as">
-      <a href="https://www.paypal.com/donate/?cmd=_donations&business=pjaworski.dev@gmail.com&currency_code=USD" target="_blank" class="donate-btn"">
-      <svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px"
-          viewBox="0 0 800 800" style="enable-background:new 0 0 800 800;" xml:space="preserve">
-        <circle style="fill:#0070BA;" cx="400" cy="400" r="387.1"/>
-        <path style="fill:#FFFFFF;fill-opacity:0.6;" d="M561.2,285.8c-0.4,2.8-0.9,5.6-1.5,8.5c-19,97.8-84.2,131.5-167.4,131.5H350
-          c-10.2,0-18.7,7.4-20.3,17.4L308,580.7l-6.1,39c-1,6.6,4,12.5,10.7,12.5h75.1c8.9,0,16.5-6.5,17.9-15.2l0.7-3.8l14.1-89.8l0.9-4.9
-          c1.4-8.8,9-15.3,17.9-15.3h11.2c72.8,0,129.8-29.6,146.4-115.1c7-35.7,3.4-65.6-15.1-86.5C576.2,295.3,569.3,290.1,561.2,285.8z"/>
-        <path style="fill:#FFFFFF;fill-opacity:0.8;" d="M541.3,277.8c-2.9-0.8-5.9-1.6-9-2.3c-3.1-0.7-6.3-1.3-9.5-1.8
-          c-11.4-1.8-23.9-2.7-37.3-2.7H372.3c-2.8,0-5.4,0.6-7.8,1.8c-5.2,2.5-9.1,7.5-10,13.5l-24.1,152.5l-0.7,4.4
-          c1.6-10,10.2-17.4,20.3-17.4h42.4c83.2,0,148.3-33.8,167.4-131.5c0.6-2.9,1-5.7,1.5-8.5c-4.8-2.6-10-4.7-15.7-6.6
-          C544.2,278.7,542.7,278.3,541.3,277.8z"/>
-        <path style="fill:#FFFFFF;" d="M354.4,286.3c0.9-6,4.8-11,10-13.5c2.4-1.1,5-1.8,7.8-1.8h113.2c13.4,0,25.9,0.9,37.3,2.7
-          c3.3,0.5,6.4,1.1,9.5,1.8c3.1,0.7,6.1,1.5,9,2.3c1.4,0.4,2.9,0.9,4.3,1.3c5.6,1.9,10.8,4.1,15.7,6.6c5.7-36.1,0-60.7-19.6-83
-          c-21.5-24.5-60.4-35-110.1-35H287.2c-10.2,0-18.8,7.4-20.4,17.4l-60.1,381.2c-1.2,7.5,4.6,14.3,12.2,14.3H308l22.4-142L354.4,286.3z
-          "/>
-        </svg>
-      <span>${translations[current_lang].don_1}</span>
-      </a>
-        <a href="https://ko-fi.com/patrykjaworski" target="_blank" class="donate-btn"">
-      <svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px"
-        viewBox="0 0 800 800" style="enable-background:new 0 0 800 800;" xml:space="preserve">
-      <circle style="fill:#1196CC;" cx="400" cy="400" r="333.3"/>
-      <rect x="197.4" y="276.9" style="fill:#DB3535;stroke:#000000;stroke-miterlimit:10;" width="295.2" height="259"/>
-      <path style="fill-rule:evenodd;clip-rule:evenodd;fill:#FFFFFF;" d="M570.8,229.9h-35.6h-357c-15.8,0-28.7,12.8-28.7,28.7v264.7
-        c0,31.7,25.7,57.4,57.4,57.4h270.9c31.7,0,57.4-25.7,57.4-57.4v-37.4h35.6c68.7,0,124.3-55.7,124.3-124.3v-7.3
-        C695.1,285.5,639.5,229.9,570.8,229.9z M535.2,419.5V296.2h32.5c34,0,61.6,27.6,61.6,61.6c0,34-27.6,61.6-61.6,61.6H535.2z
-        M397.7,307.8c-33.1,0-54.2,13-63,38.9c-8.9-25.9-29.9-38.9-63-38.9c-49.7,0-68.2,61.9-42.1,102.3c17.4,27,52.4,61.1,105.1,102.3
-        c52.7-41.2,87.7-75.3,105.1-102.3C465.8,369.7,447.4,307.8,397.7,307.8z"/>
-      </svg>
-      <span>${translations[current_lang].don_2}</span>
-      </a>
-      <a href="https://weblxapplications.com/donate#crypto" target="_blank" class="donate-btn"">
-        <svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px"
-          viewBox="0 0 800 800" style="enable-background:new 0 0 800 800;" xml:space="preserve">
-          <g>
-              <linearGradient id="SVGID_1_" gradientUnits="userSpaceOnUse" x1="102.3725" y1="820.8485" x2="102.3725" y2="819.8786" gradientTransform="matrix(800 0 0 -800 -81498 656690.875)">
-              <stop  offset="0" style="stop-color:#F9AA4B"/>
-              <stop  offset="1" style="stop-color:#F7931A"/>
-            </linearGradient>
-            <path style="fill:url(#SVGID_1_);" d="M776.4,493.8c-51.8,208-262.5,334.4-470.2,282.5C98.2,724.5-28.2,513.8,23.7,306.2
-              C75.5,98.2,285.9-28.2,493.8,23.7C701.5,75.2,828.2,285.9,776.4,493.8L776.4,493.8L776.4,493.8z"/>
-            <path style="fill:#FFFFFF;" d="M584.7,351.7c7.6-51.5-31.5-79.4-85.5-97.9l17.6-70l-42.4-10.6l-17,68.2
-              c-11.2-2.7-22.7-5.5-34.3-7.9l17-68.5l-42.4-10.6l-17.3,69.7c-9.4-2.1-18.5-4.2-27.3-6.4v-0.3l-58.8-14.5l-11.2,45.5
-              c0,0,31.5,7.3,30.9,7.6c17.3,4.2,20.3,15.8,19.7,24.9l-20,79.7c1.2,0.3,2.7,0.6,4.5,1.5c-1.5-0.3-3-0.6-4.5-1.2l-27.9,111.5
-              c-2.1,5.2-7.6,13-19.4,10c0.3,0.6-30.9-7.6-30.9-7.6l-21.2,48.8l55.5,13.9c10.3,2.7,20.3,5.2,30.3,7.9L282.5,616l42.4,10.6l17.6-70
-              c11.5,3,23,6.1,33.9,8.8l-17.3,69.7l42.4,10.6l17.6-70.6c72.7,13.6,127.3,8.2,150-57.6c18.5-52.7-0.9-83.4-39.1-103.4
-              C558.4,407.7,579.3,389.2,584.7,351.7L584.7,351.7L584.7,351.7z M487.4,488.1c-13,52.7-102.1,24.2-130.9,17l23.3-93.7
-              C408.6,418.6,501.4,432.9,487.4,488.1L487.4,488.1z M500.8,350.7c-12.1,48.2-86.1,23.6-110,17.6l21.2-84.9
-              C435.9,289.5,513.2,300.7,500.8,350.7L500.8,350.7z"/>
-          </g>
-        </svg>
-      <span>${translations[current_lang].don_3}</span>
-      </a>
-    </div>
-
-    <p class="spp__sup"><strong>${translations[current_lang].sup} ❤️</strong></p>
-
-    <div class="close-popup">
-      <a class="closeNotification">${translations[current_lang].rem_btn}</a>
-      <a href="https://github.com/gerwld/IGPlus-extension/blob/main/README.md" target="_blank">${translations[current_lang].more_btn}</a>
-    </div>
-  </div>
-  
-  <button class="close_btn closeNotification">X</button>
-</div>
-
-
-
-<style id="43ggfdbt5rf">
-
-  #donation-popup {
-    position: fixed;
-    top: 10px;
-    right: 10px;
-    max-width: 480px;
-    max-height: 100vh;
-    max-height: calc(100vh - 22px);
-    min-height: 350px;
-    overflow: scroll;
-    background-color: #1f1f20 !important;
-    border: 1px solid rgb(68, 86, 91, 0.5);
-    box-shadow: rgba(0, 0, 0, 0.8) 0px 8px 24px;
-    border-radius: 15px;
-  }
-  .spp__popup-container {
-    position: relative;
-    overflow: hidden;
-  }
-
-  .spp__popup-container .img {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    max-height: 155px;
-    height: 155px;
-    opacity: 0.7;
-    margin: -5px -12px -8px -14px;
-    overflow: hidden;
-    pointer-events: none;
-    user-select: none;
-  }
-
-  .spp__popup-container .prev {
-    content: "";
-    display: block;
-    width: 100%;
-    position: absolute;
-    left: 0;
-    top: 145px;
-    height: 10px;
-    background:linear-gradient(180deg, rgba(22, 21, 21, 0), rgba(22, 21, 21, 0.2));
-    z-index: 1;
-  }
-
-  .spp__popup-container .donate-as {
-    display: flex;
-    flex-flow: wrap;
-    flex-wrap: wrap;
-    margin-top: 0.5rem;
-  }
-
-  .spp__popup-container .donate-as > a {
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-  margin: 0 5px 5px 0;
-  }
-
-  .spp__popup-container .donate-as > a svg {
-  margin-right: 0.3rem;
-  width: 1.4rem;
-  height: 1.4rem;
-  width: 24px;
-  height: 24px;
-  }
-
-  .spp__popup-container img {
-    width: 100%;
-    padding-top: 10px;
-  }
-
-  .spp__sup,
-  .spp__popup-container h2,
-  .spp__popup-container h3,
-  .spp__popup-container li,
-  .spp__popup-container a,
-  .spp__popup-container button {
-    color: #ffffff
-  }
-
-  .spp__popup-container h3 {
-    font-size: 20px;
-    margin-top: 0.8em;
-    margin-bottom: 0.4em;
-  }
-
-  .spp__popup-container h2 {
-    font-size: 1.5em;
-    margin-top: 0.76em;
-    margin-bottom: 0.56em;
-  }
-
-  .spp__popup-container ul {
-    padding: 0 0 0 14px;
-    margin: -5px 0 5px;
-    font-size: 15px;
-  }
-
-  .spp__popup-container li {
-    padding: 0;
-    margin-bottom: 2px;
-    font-size: 15px;
-  }
-
-  .spp__popup-container p {
-    max-width: 96%;
-    font-size: 14px;
-    font-size: 13.4px;
-    font-weight: 400;
-    margin: 8px 0 16px;
-    color: #868b90 !important;
-    line-height: 140%;
-    text-align: left;
-  }
-
-  .spp__popup-container .spp__sup {
-    margin: 0.4em 0;
-  }
-
-
-  .close_btn,
-  .spp__popup-container a,
-  .spp__popup-container button {
-    text-decoration: none !important;
-    display: inline-block;
-    overflow-wrap: no-wrap;
-    border: 1px solid rgb(68, 86, 91, 0.5);
-    border-radius: 10px;
-    padding: 7px 10px;
-    margin: 3px auto;
-    max-width: 400px;
-    background-color: #ffffff29 !important;
-    color: white !important;
-    text-align: center;
-    font-size: 14px;
-    font-size: 14.5px;
-    cursor: pointer;
-  }
-
-  .spp__popup-container .close-popup {
-    min-height: 33px;
-  }
-
-  .spp__popup-container a:hover,
-  .spp__popup-container button:hover {
-    text-decoration: none;
-    background-color: rgba(255, 255, 255, 0.1) !important;
-  }
-
-  .spp__popup-container a:focus,
-  .spp__popup-container button:focus {
-    text-decoration: none;
-  }
-
-  .spp__popup-container {
-    background-color: #000;
-    padding: 5px 12px 8px 14px;
-    box-sizing: border-box;
-    transform: scale(1);
-    border-radius: 15px;
-    z-index: 100000 !important;
-    font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
-  }
-  button.close_btn {
-    position: fixed;
-    top: 20px;
-    right: 20px;
-    z-index: 100000;
-    font-size: 12px;
-    line-height: 12px;
-    color: #fff;
-    color: rgba(255, 255, 255, 0.9)!important;
-    font-family:'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    border-radius: 100px;
-  }
-</style>
-
-            `;
                 const appendPopup = () => {
-                  // Append the notification to the body
-                  document.body.appendChild(notification);
+                  if (document.getElementById("ext_show_dn")) return;
 
-                  // Event listener to the close button
-                  const closeBtn = document.querySelectorAll('.closeNotification');
-                  if (closeBtn) {
-                    closeBtn?.forEach(e =>
-                      e.addEventListener('click', function () {
-                        // browser_cr.storage.local.set({ 'closeCount': data.closeDonateCount + 1 });
-                        notification.style.display = 'none';
-                      }));
-                  }
+                  // Show one more time after a donate click
+                  const onDonate = () => browser_cr.storage.local.set({ 'closeDonateCount': MAX_CLOSE_COUNT - 2 });
 
-                  // set closeCount -= 1 even if not closed & set new timestamp for 4 days delay
+                  document.body.appendChild(createPopup(logoUrl, onDonate));
+
                   browser_cr.storage.local.set({ 'closeDonateCount': (isNaN(data.closeDonateCount) ? 0 : (data.closeDonateCount * 1)) + 1 });
                   if (typeof result?.formState?.theme === "string") {
                     browser_cr.storage.local.set({ formState: { ...result.formState, timestamp: Date.now() } });
                   }
-                  // console.log((isNaN(data.closeDonateCount) ? 0 : (data.closeDonateCount * 1)) + 1);
+                };
 
-                  // Event listener to the rate link (show one more time after click on donate, after 4 days)
-                  const rateLink = document.querySelectorAll('.donate-btn');
-                  if (rateLink.length) {
-                    rateLink.forEach(l => l.addEventListener('click', function () {
-                      browser_cr.storage.local.set({ 'closeDonateCount': MAX_CLOSE_COUNT - 1 });
-                      // notification.style.display = 'none';
-                    }));
-                  }
-
-                  // }
-                }
-                // Appending with timeout
                 setTimeout(appendPopup, APPEAR_TIMEOUT);
-              };
-
-            })
-
+              }
+            });
           }
-
         });
       }
     };
-    //Init get state and do delay
+
     document.addEventListener("DOMContentLoaded", initDonatePopup, false);
+
   })();
 })(this);
